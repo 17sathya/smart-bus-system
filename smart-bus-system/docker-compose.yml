@@ -1,0 +1,103 @@
+version: '3.8'
+
+services:
+
+  # ── MongoDB ──────────────────────────────────────────
+  mongodb:
+    image: mongo:7
+    container_name: smartbus-mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: smartbus123
+      MONGO_INITDB_DATABASE: smartbus
+    volumes:
+      - mongo-data:/data/db
+
+  # ── Redis ────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: smartbus-redis
+    restart: always
+    ports:
+      - "6379:6379"
+    command: redis-server --requirepass smartbus123
+
+  # ── Zookeeper (required by Kafka) ────────────────────
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: smartbus-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  # ── Kafka ────────────────────────────────────────────
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: smartbus-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+  # ── Python ML Service ────────────────────────────────
+  ml-service:
+    build: ./ml-service
+    container_name: smartbus-ml
+    restart: always
+    ports:
+      - "8001:8001"
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - mongodb
+      - redis
+
+  # ── Node.js Backend ──────────────────────────────────
+  backend:
+    build: ./backend
+    container_name: smartbus-backend
+    restart: always
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      MONGO_URI: mongodb://admin:smartbus123@mongodb:27017/smartbus?authSource=admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: smartbus123
+      KAFKA_BROKER: kafka:29092
+      JWT_SECRET: smartbus_jwt_secret_key_2024
+      ML_SERVICE_URL: http://ml-service:8001
+    depends_on:
+      - mongodb
+      - redis
+      - kafka
+      - ml-service
+
+  # ── React Frontend ───────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: smartbus-frontend
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - REACT_APP_API_URL=http://localhost:5000/api
+      - REACT_APP_WS_URL=ws://localhost:5000
+    depends_on:
+      - backend
+
+volumes:
+  mongo-data:
